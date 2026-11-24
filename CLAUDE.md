@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Static GitHub Pages site (`callumvidler.github.io`) hosting interactive lecture/study visualisations for **BMEN90033 Bioinstrumentation** at the University of Melbourne. Each "Week N" directory contains standalone HTML pages that simulate a concept (action potentials, semiconductor physics, op-amps, Laplace transforms, filters, etc.) using vanilla JS + Canvas2D + Three.js (via ESM importmap from jsdelivr).
 
-There is **no build system, no package.json, no tests, and no lint config**. Edits to HTML/JS/CSS are the final artefact — opening the file in a browser is the only way to "run" it.
+There is **no build system, no dependencies, no tests, and no lint config**. `package.json` holds only the `dev` script. Edits to HTML/JS/CSS are the final artefact — opening the file in a browser is the only way to "run" it.
 
 ## Running locally
 
@@ -14,6 +14,7 @@ Open `index.html` directly in a browser, or serve the repo root over HTTP (neede
 
 ```
 python3 -m http.server 8000
+# or: npm run dev   (serves on port 8000 and opens the Week 12 circuit breaker page in Chrome; macOS only)
 # then visit http://localhost:8000/
 ```
 
@@ -43,7 +44,7 @@ A CSS or JS file is owned by the page that loads it. Files loaded by several pag
 
 ### Multi-file features
 
-- **`Week 7/Week 7 Laplace/`** — one `index.html` with section-based scroll navigation that loads `js/*.js` scene scripts (`scene1_car.js` … `scene8_sandbox.js`, plus `common.js`, `nav.js`, `tweaks.js`). `common.js` provides shared canvas helpers (`setupCanvas`, `drawGrid`, colour lookup from CSS vars / `window.TWEAKS`). `nav.js` builds the dot rail from `<section data-label="…">`. `window.TWEAKS` is an inline object in the HTML wrapped by `/*EDITMODE-BEGIN*/ … /*EDITMODE-END*/` markers — the Tweaks panel UI persists palette/font overrides by rewriting that region.
+- **`Week 7/Week 7 Laplace/`** — one `index.html` with section-based scroll navigation that loads `js/*.js` scene scripts (`scene1_car.js` … `scene8_sandbox.js`, plus `common.js`, `nav.js`, `tweaks.js`). `common.js` provides shared canvas helpers (`setupCanvas`, `drawGrid`, colour lookup from CSS vars / `window.TWEAKS`). `scene1_car.js` is the exception: it is an ES module that renders the suspension model with Three.js (importmap in `index.html`) and draws its plot through the same `CFG` helpers. `nav.js` builds the dot rail from `<section data-label="…">`. `window.TWEAKS` is an inline object in the HTML wrapped by `/*EDITMODE-BEGIN*/ … /*EDITMODE-END*/` markers — the Tweaks panel UI persists palette/font overrides by rewriting that region.
 
 - **`Week 6/Slides/`** — iframe-based slide deck. `index.html` hosts a sidebar + `<iframe id="stage">` and the slide list (`slides` array). Each slide is its own HTML file (`00_preamble.html` … `20_iv_vi_converter.html`) styled by `slide.css`, whose `--slide-*` variables map onto the theme tokens. When adding/removing slides, edit the `slides` array in `Week 6/Slides/index.html` (commented-out entries in that array are intentional gaps — not dead code).
 

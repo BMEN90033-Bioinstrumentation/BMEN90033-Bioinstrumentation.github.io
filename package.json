@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "scripts": {
+    "dev": "(sleep 1 && open -a \"Google Chrome\" \"http://localhost:8000/Week%2012/circuit_breaker_vs_rcd.html\") & ./startServer.sh 8000"
+  }
+}

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BMEN90033 · Circuit breakers and residual current devices</title>
+
+    <link rel="stylesheet" href="../theme.css">
+    <link rel="stylesheet" href="../components/lecture_page.css">
+    <link rel="stylesheet" href="circuit_breaker_vs_rcd_JS/circuit_breaker_vs_rcd.css">
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+        onload="renderMathInElement(document.body, {
+            delimiters: [
+                { left: '$$', right: '$$', display: true },
+                { left: '$',  right: '$',  display: false }
+            ],
+            throwOnError: false
+        });"></script>
+
+    <script src="../theme.js"></script>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+
+<body>
+
+    <div class="brand"><span class="mark"></span><span>BMEN90033 · Week 12</span></div>
+    <a class="back-btn" href="../index.html">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5" />
+            <path d="M12 19l-7-7 7-7" />
+        </svg>
+        Back
+    </a>
+
+    <!-- ================= LANDING ================= -->
+    <section class="landing">
+        <div>
+            <div class="meta">BMEN90033 · WEEK 12 · ELECTRICAL SAFETY</div>
+            <h1 class="hero">Circuit breakers and residual current devices</h1>
+            <p class="sub">A circuit breaker and a residual current device (RCD) both disconnect a circuit, but
+                they sense different quantities. The circuit breaker responds to the magnitude of the current and
+                protects the wiring from overheating. The RCD responds to the difference between the active and
+                neutral currents and protects a person from current that returns through earth. This page shows
+                the mechanism of each device and applies the same four conditions to both.</p>
+            <div class="tags">
+                <span class="field-tag">overcurrent</span>
+                <span class="field-tag">bimetal strip</span>
+                <span class="field-tag">solenoid</span>
+                <span class="field-tag">residual current</span>
+                <span class="field-tag">toroidal core</span>
+                <span class="field-tag">earth leakage</span>
+            </div>
+        </div>
+        <div class="scroll-hint"><span>scroll</span><span class="line"></span></div>
+    </section>
+
+    <!-- ================= 01 · CIRCUIT BREAKER ================= -->
+    <section class="scene" id="sec-mcb">
+        <div class="copy">
+            <div class="eyebrow"><span class="bar"></span><span class="num">01</span><span>overcurrent protection</span></div>
+            <h2>The miniature circuit breaker</h2>
+
+            <p class="lead">A miniature circuit breaker (MCB) is connected in series with the active conductor.
+                The load current passes through two sensing elements, and either one can release a spring-loaded
+                latch that opens the contacts.</p>
+
+            <ul class="bullets">
+                <li><strong>bimetal strip</strong>, the thermal element: two bonded metals with different
+                    expansion coefficients. The current heats the strip with power $P = I^2R$, the strip bends,
+                    and its trip bar pushes the latch. The delay falls as the current rises, so a brief surge
+                    such as a motor starting does not trip the breaker and a sustained overload does.</li>
+                <li><strong>solenoid</strong>, the magnetic element: a coil of a few turns around an iron
+                    plunger. The force on the plunger rises with the square of the current. At several times the
+                    rated current it overcomes the return spring within milliseconds and the striker hits the
+                    latch.</li>
+                <li><strong>contacts and arc chute</strong>: the separating contacts draw an arc. The arc is
+                    driven into a stack of steel plates that divide it into short arcs in series, which raises
+                    the arc voltage and extinguishes it.</li>
+            </ul>
+
+            <div class="eq-block">$$P = I^2R, \qquad F \propto (NI)^2$$</div>
+
+            <p>The breaker in the scene has a C curve and a rated current $I_n = 16\,\text{A}$. IEC 60898-1
+                sets the limits:</p>
+
+            <ul class="bullets">
+                <li>at $1.13\,I_n$ it must hold for at least 1 h, and at $1.45\,I_n$ it must trip within
+                    1 h;</li>
+                <li>at $2.55\,I_n$ the thermal element must trip in 1 to $60\,\text{s}$;</li>
+                <li>the magnetic element operates at a current between 5 and $10\,I_n$, and above
+                    $10\,I_n$ the breaker must trip in under $0.1\,\text{s}$. Typical devices clear a short
+                    circuit in under $10\,\text{ms}$.</li>
+            </ul>
+
+            <p>The earth leakage condition adds $100\,\text{mA}$ to a $10\,\text{A}$ load. That current can
+                induce ventricular fibrillation, yet it is 160 times smaller than the rating, so neither element
+                responds.</p>
+
+            <div class="callout">
+                The model is a functional cutaway of a one-module breaker lying on its back: the DIN rail is
+                underneath, the faceplate and toggle are on top, and the line terminal, which is uppermost on a
+                mounted device, is on the left. The linkage between the toggle, the latch and the moving
+                contact is reduced to a single rocker, and the spring that opens the contact is not drawn. The
+                animation is not to time scale: the thermal trip is shortened to a few seconds and the magnetic
+                trip is slowed.
+            </div>
+        </div>
+
+        <div>
+            <div class="plot-stack">
+                <div class="toolbar">
+                    <span class="seg">
+                        <button class="seg-btn" data-param="mode" data-value="normal">normal load</button>
+                        <button class="seg-btn" data-param="mode" data-value="overload">overload</button>
+                        <button class="seg-btn" data-param="mode" data-value="short">short circuit</button>
+                        <button class="seg-btn" data-param="mode" data-value="leak">earth leakage</button>
+                    </span>
+                    <span class="divider"></span>
+                    <span class="seg">
+                        <button class="seg-btn" data-action="replay">replay</button>
+                    </span>
+                </div>
+                <div class="plot-box scene3d">
+                    <div class="label">3D model · <b>miniature circuit breaker, cutaway</b></div>
+                    <div class="three-host" id="scene-mcb"></div>
+                    <div class="hint">drag to rotate · scroll to zoom</div>
+                </div>
+                <div class="legend">
+                    <span><span class="dot" style="background:var(--c-i)"></span>load current</span>
+                    <span><span class="dot" style="background:var(--c-heat)"></span>heated bimetal</span>
+                    <span><span class="dot" style="background:var(--c-fault)"></span>arc</span>
+                    <span><span class="dot" style="background:var(--c-metal)"></span>conductors</span>
+                    <span><span class="dot" style="background:var(--c-mech)"></span>mechanism</span>
+                </div>
+                <div class="readout">
+                    <div class="item"><span class="k">current $I$</span><span class="v" data-out="i"></span></div>
+                    <div class="item"><span class="k">$I / I_n$</span><span class="v" data-out="ratio"></span></div>
+                    <div class="item"><span class="k">expected response</span><span class="v" data-out="mcb"></span></div>
+                    <div class="item"><span class="k">contacts</span><span class="v" data-out="m-state"></span></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ================= 02 · RCD ================= -->
+    <section class="scene" id="sec-rcd">
+        <div class="copy">
+            <div class="eyebrow"><span class="bar"></span><span class="num">02</span><span>earth leakage protection</span></div>
+            <h2>The residual current device</h2>
+
+            <p class="lead">An RCD compares the current in the active conductor with the current in the neutral.
+                Both conductors pass through one toroidal core, carrying current in opposite directions.</p>
+
+            <p>By Ampère's law the flux in the core depends on the net current through its window, the residual
+                current $i_\Delta$. A changing flux induces a voltage in a sense winding of $N_s$ turns:</p>
+
+            <div class="eq-block">$$i_\Delta = i_A - i_N, \qquad \Phi \propto i_\Delta, \qquad
+                v_s = N_s \frac{d\Phi}{dt}$$</div>
+
+            <ul class="bullets">
+                <li><strong>balanced circuit</strong>: all the current that leaves on the active returns on the
+                    neutral. The two contributions cancel and the core carries no flux, whatever the size of the
+                    load current.</li>
+                <li><strong>earth leakage</strong>: the neutral is bonded to earth at the supply. Current that
+                    reaches earth through damaged insulation or through a person returns to the supply by that
+                    bond and does not pass back through the core. The residual current sets up an alternating
+                    flux.</li>
+                <li><strong>trip relay</strong>: the sense winding drives a sensitive relay, which withdraws
+                    the latch. A spring opens the active and neutral contacts together.</li>
+            </ul>
+
+            <p>The device in the scene has a rated residual current $I_{\Delta n} = 30\,\text{mA}$, the value
+                used for general socket outlets. IEC 61008-1 requires it to remain closed at
+                $0.5\,I_{\Delta n}$ and to open within $300\,\text{ms}$ at $I_{\Delta n}$,
+                $150\,\text{ms}$ at $2\,I_{\Delta n}$ and $40\,\text{ms}$ at $5\,I_{\Delta n}$. Patient
+                areas wired to AS/NZS 3003 use $10\,\text{mA}$ devices.</p>
+
+            <p>In the earth leakage condition a person touches a live part of the load. A body path of
+                $2.3\,\text{k}\Omega$ at $230\,\text{V}$ passes $100\,\text{mA}$. The RCD does not limit
+                this current; it limits its duration.</p>
+
+            <div class="callout">
+                The currents alternate at $50\,\text{Hz}$; the scene shows one half-cycle, and the trip is
+                slowed from tens of milliseconds to seconds. The device is a two-module RCD lying on its back,
+                with the DIN rail underneath and the faceplate on top. The test button is drawn on the
+                faceplate; its circuit, which passes a known current around the core through a resistor, is
+                not. An RCD gives no protection to a person in
+                contact with both active and neutral, because that current returns through the core and the
+                currents balance.
+            </div>
+        </div>
+
+        <div>
+            <div class="plot-stack">
+                <div class="toolbar">
+                    <span class="seg">
+                        <button class="seg-btn" data-param="mode" data-value="normal">normal load</button>
+                        <button class="seg-btn" data-param="mode" data-value="overload">overload</button>
+                        <button class="seg-btn" data-param="mode" data-value="short">short circuit</button>
+                        <button class="seg-btn" data-param="mode" data-value="leak">earth leakage</button>
+                    </span>
+                    <span class="divider"></span>
+                    <span class="seg">
+                        <button class="seg-btn" data-action="replay">replay</button>
+                    </span>
+                </div>
+                <div class="plot-box scene3d">
+                    <div class="label">3D model · <b>residual current device, supply and load</b></div>
+                    <div class="three-host" id="scene-rcd"></div>
+                    <div class="hint">drag to rotate · scroll to zoom</div>
+                </div>
+                <div class="legend">
+                    <span><span class="dot" style="background:var(--c-i)"></span>load current</span>
+                    <span><span class="dot" style="background:var(--c-fault)"></span>fault current</span>
+                    <span><span class="dot" style="background:var(--c-flux)"></span>net flux in the core</span>
+                    <span><span class="dot" style="background:var(--c-sense)"></span>sense winding current</span>
+                </div>
+                <div class="readout">
+                    <div class="item"><span class="k">active $i_A$</span><span class="v" data-out="ia"></span></div>
+                    <div class="item"><span class="k">neutral $i_N$</span><span class="v" data-out="in"></span></div>
+                    <div class="item"><span class="k">residual $i_\Delta$</span><span class="v" data-out="id"></span></div>
+                    <div class="item"><span class="k">expected response</span><span class="v" data-out="rcd"></span></div>
+                    <div class="item"><span class="k">contacts</span><span class="v" data-out="r-state"></span></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ================= 03 · COMPARISON ================= -->
+    <section class="scene" id="sec-compare">
+        <div class="copy">
+            <div class="eyebrow"><span class="bar"></span><span class="num">03</span><span>comparison</span></div>
+            <h2>What each device detects</h2>
+
+            <p class="lead">The two devices are complementary. Each is blind to the fault that the other
+                detects.</p>
+
+            <ul class="bullets">
+                <li>The circuit breaker measures the magnitude of one current. It protects conductors and
+                    insulation from overheating and clears short circuits. Its threshold is amperes, far above
+                    the current that harms a person.</li>
+                <li>The RCD measures the difference of two currents. It detects milliamperes of leakage in the
+                    presence of a load current a thousand times larger, but an overload or a short circuit
+                    between active and neutral is balanced and leaves it closed.</li>
+                <li>An RCD without overcurrent protection must be installed in series with a circuit breaker
+                    or fuse. A residual current breaker with overcurrent protection (RCBO) combines the bimetal
+                    strip, the solenoid and the core in one housing.</li>
+            </ul>
+
+            <div class="callout">
+                Neither device removes the hazard of a current that stays below its threshold. A leakage current
+                of a few milliamperes does not trip a $30\,\text{mA}$ RCD, yet a current of the order of
+                $100\,\mu\text{A}$ applied directly to the heart can induce fibrillation. Cardiac-protected
+                patient areas therefore add equipotential earthing and limits on equipment leakage current.
+            </div>
+        </div>
+
+        <div>
+            <div class="plot-stack">
+                <div class="table-box">
+                    <div class="label">response · <b>the four conditions applied to both devices</b></div>
+                    <table class="cmp">
+                        <thead>
+                            <tr><th>condition</th><th>$i_A$</th><th>$i_\Delta$</th><th>circuit breaker, 16 A</th><th>RCD, 30 mA</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>normal load</td><td>10 A</td><td>0</td><td>holds</td><td>holds</td></tr>
+                            <tr><td>overload</td><td>40 A</td><td>0</td><td><strong>trips</strong>, thermal, 1 to 60 s</td><td>holds</td></tr>
+                            <tr><td>short circuit, active to neutral</td><td>1000 A</td><td>0</td><td><strong>trips</strong>, magnetic, under 10 ms</td><td>holds</td></tr>
+                            <tr><td>earth leakage through a person</td><td>10.1 A</td><td>100 mA</td><td>holds</td><td><strong>trips</strong> within 150 ms</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="table-box">
+                    <div class="label">properties · <b>circuit breaker and RCD</b></div>
+                    <table class="cmp">
+                        <thead>
+                            <tr><th></th><th>circuit breaker</th><th>RCD</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><th>quantity sensed</th><td>current in the active conductor, $I$</td><td>difference of active and neutral currents, $i_\Delta$</td></tr>
+                            <tr><th>sensing element</th><td>bimetal strip and solenoid, in series with the load</td><td>toroidal core and sense winding around both conductors</td></tr>
+                            <tr><th>protects</th><td>wiring and equipment, against overheating and fire</td><td>people, against electric shock through earth</td></tr>
+                            <tr><th>typical rating</th><td>6 to 32 A for final circuits</td><td>30 mA; 10 mA in patient areas</td></tr>
+                            <tr><th>operating time</th><td>seconds to an hour for an overload, milliseconds for a short circuit</td><td>tens of milliseconds</td></tr>
+                            <tr><th>does not detect</th><td>earth leakage below its rating</td><td>overload, and short circuit or shock between active and neutral</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <footer>BMEN90033 · The University of Melbourne</footer>
+
+    <script defer src="circuit_breaker_vs_rcd_JS/state.js"></script>
+    <script type="module" src="circuit_breaker_vs_rcd_JS/scene_mcb.js"></script>
+    <script type="module" src="circuit_breaker_vs_rcd_JS/scene_rcd.js"></script>
+    <script defer src="../components/eq_fit.js"></script>
+</body>
+
+</html>
