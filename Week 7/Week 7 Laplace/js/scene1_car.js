@@ -1,11 +1,18 @@
-// Scene 1, Zoomed quarter-car suspension.
-// The wheel stays on the road surface at all times. As a bump passes under it,
-// the wheel moves up/down following the road profile. The chassis above reacts
-// through the spring/damper, oscillating based on the suspension response.
-// The plot beside it shows the road input u(t) and the chassis displacement z(t).
-(function () {
+// Scene 1, quarter-car suspension.
+// Left pane: a Three.js model of one front corner (tube frame, double
+// wishbones, coilover, upright, brake and wheel). The wheel follows the road
+// profile u(t); the frame follows the sprung-mass response z(t); the linkage
+// pose between them is solved each frame, so the arms swing, the wheel gains
+// camber and the spring compresses by the true motion ratio.
+// Right pane: the road input u(t) and the chassis displacement z(t).
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+{
   const canvas = document.getElementById('carCanvas');
-  if (!canvas) return;
+  const host = document.getElementById('carScene');
+  const labels = document.getElementById('carLabels');
   const sub = document.getElementById('carSub');
   let mode = 'good';
   const params = {
@@ -92,19 +99,420 @@
     return cache.z[i0] * (1 - frac) + cache.z[i1] * frac;
   }
 
+  // ---------------------------------------------------------------
+  // 3D model. Units are metres; x is outboard, y is up, z is the direction
+  // of travel. The camera sits ahead of the car on the inboard side.
+  // ---------------------------------------------------------------
+  const BUMP_H = 0.065;      // bump height (m); u and z are in units of this
+  const TYRE_R = 0.32;
+  const v3 = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+
+  // Linkage hard points in the chassis frame at rest (front view, x-y plane).
+  const P1 = { x: 0.24, y: 0.20 }, L0 = { x: 0.60, y: 0.185 };    // lower arm: inner pivot, ball joint
+  const P2 = { x: 0.30, y: 0.47 }, U0 = { x: 0.57, y: 0.475 };    // upper arm: inner pivot, ball joint
+  const W0 = { x: 0.72, y: TYRE_R };                              // wheel centre
+  const TOP = { x: 0.40, y: 0.67 };                               // coilover top mount
+  const ARM_Z = 0.19;                                             // half spread of the arm legs
+  const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  const L1 = dist(P1, L0), L2 = dist(P2, U0), KP = dist(L0, U0);
+  const TH0 = Math.atan2(L0.y - P1.y, L0.x - P1.x);
+  const PHI0 = Math.atan2(U0.y - L0.y, U0.x - L0.x);
+  const WREL = { x: W0.x - L0.x, y: W0.y - L0.y };                // wheel centre in the upright frame
+  const MNT = { x: 0.62 * L1, y: 0.03 };                          // coilover lower mount in the arm frame
+
+  // Four-bar pose for a lower-arm angle th: ball joints, upright rotation
+  // (camber change) and wheel-centre height, all in the chassis frame.
+  function pose(th) {
+    const L = { x: P1.x + L1 * Math.cos(th), y: P1.y + L1 * Math.sin(th) };
+    const d = dist(P2, L), ex = (L.x - P2.x) / d, ey = (L.y - P2.y) / d;
+    const a = (L2 * L2 - KP * KP + d * d) / (2 * d);
+    const hh = Math.sqrt(Math.max(0, L2 * L2 - a * a));
+    const U = { x: P2.x + a * ex - hh * ey, y: P2.y + a * ey + hh * ex };
+    const phi = Math.atan2(U.y - L.y, U.x - L.x) - PHI0;
+    const wy = L.y + Math.sin(phi) * WREL.x + Math.cos(phi) * WREL.y;
+    return { th, L, U, phi, wy };
+  }
+  // Lower-arm angle that puts the wheel centre at height wy (bisection; wy rises with th).
+  function solve(wy) {
+    let lo = TH0 - 0.7, hi = TH0 + 0.7;
+    for (let i = 0; i < 28; i++) {
+      const mid = (lo + hi) / 2;
+      if (pose(mid).wy < wy) lo = mid; else hi = mid;
+    }
+    return pose((lo + hi) / 2);
+  }
+  console.assert(Math.abs(solve(W0.y).th - TH0) < 1e-4, 'suspension rest pose');
+
+  // --- renderer, camera, lights ---
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  host.insertBefore(renderer.domElement, labels);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(window.T.sceneBg);
+  scene.fog = new THREE.Fog(window.T.sceneBg, 3.5, 9);
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
+  camera.position.set(-0.22, 0.72, 2.3);
+  const CAM_TARGET = v3(0.42, 0.36, 0);
+  const H_FOV = 26 * Math.PI / 180;       // the model is fitted to the pane width
+
+  const key = new THREE.DirectionalLight(0xffffff, 2.4);
+  key.position.set(-1.2, 3.2, 2.4);
+  key.target.position.set(0.45, 0.2, 0);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.5, far: 9 });
+  key.shadow.bias = -0.0004; key.shadow.normalBias = 0.015;
+  scene.add(key, key.target);
+
+  // --- materials ---
+  const std = (color, metalness, roughness, extra) =>
+    new THREE.MeshStandardMaterial(Object.assign({ color, metalness, roughness }, extra));
+  const M = {
+    frame: std(window.T.hex('slate'), 0.35, 0.45),
+    arm: std(window.T.hex('grey'), 0.9, 0.32),
+    cast: std(window.T.hex('grey'), 0.75, 0.55),
+    dark: std(window.T.hex('ink'), 0.5, 0.4),
+    spring: std(window.T.hex('ink'), 0.55, 0.28, { side: THREE.DoubleSide }),
+    chrome: std(0xffffff, 1, 0.08),
+    alloy: std(0xffffff, 1, 0.28, { side: THREE.DoubleSide }),
+    disc: std(0xffffff, 1, 0.38),
+    rubber: std(window.T.hex('ink'), 0, 0.85, { side: THREE.DoubleSide }),
+    bump: std(0xffffff, 0, 0.8),
+  };
+
+  // --- small builders ---
+  const UP = v3(0, 1, 0);
+  const CYL = new THREE.CylinderGeometry(1, 1, 1, 24);
+  const BALL = new THREE.SphereGeometry(1, 24, 16);
+  function add(parent, geo, mat, pos) {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true;
+    if (pos) m.position.copy(pos);
+    parent.add(m);
+    return m;
+  }
+  // Straight tube of radius r from a to b; setTube re-aims an existing one.
+  function setTube(m, a, b) {
+    const d = v3().subVectors(b, a), len = d.length();
+    m.position.copy(a).addScaledVector(d, 0.5);
+    m.quaternion.setFromUnitVectors(UP, d.divideScalar(len));
+    m.scale.set(m.userData.r, len, m.userData.r);
+    return m;
+  }
+  function tube(parent, a, b, r, mat, ends) {
+    const m = add(parent, CYL, mat);
+    m.userData.r = r;
+    if (ends) for (const p of [a, b]) add(parent, BALL, mat, p).scale.setScalar(r);
+    return setTube(m, a, b);
+  }
+  // Solid of revolution about the x axis from a profile of [radius, axial] points.
+  function lathe(parent, pts, mat, seg = 72) {
+    const g = new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(p[0], p[1])), seg);
+    g.rotateZ(-Math.PI / 2);
+    return add(parent, g, mat);
+  }
+  // Disc or sleeve of radius r and length len, axis along 'x' or 'z'.
+  function drum(parent, r, len, axis, mat, pos) {
+    const m = add(parent, CYL, mat, pos);
+    m.scale.set(r, len, r);
+    if (axis === 'x') m.rotation.z = Math.PI / 2; else if (axis === 'z') m.rotation.x = Math.PI / 2;
+    return m;
+  }
+  function canvasTexture(size, paint) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    paint(c.getContext('2d'), size);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return t;
+  }
+
+  // --- road: concrete slabs with a joint every ROAD_TILE metres, and the bump ---
+  const ROAD_TILE = 2;
+  const roadTex = canvasTexture(512, (g, n) => {
+    g.fillStyle = CFG.colors().line; g.fillRect(0, 0, n, n);
+    for (let i = 0; i < 9000; i++) {
+      g.fillStyle = Math.random() < 0.5 ? CFG.ink(0.04 + Math.random() * 0.1) : 'rgba(255,255,255,0.25)';
+      g.fillRect(Math.random() * n, Math.random() * n, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    }
+    g.fillStyle = CFG.ink(0.3); g.fillRect(0, 0, n, 3);          // slab joint
+  });
+  roadTex.repeat.set(40 / ROAD_TILE, 40 / ROAD_TILE);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), std(0xffffff, 0, 0.95, { map: roadTex }));
+  road.receiveShadow = true;
+  scene.add(road);
+
+  const bumpShape = new THREE.Shape();
+  for (let i = 0; i <= 40; i++) {
+    const x = (i / 20 - 1) * BUMP_HALFW;
+    bumpShape[i ? 'lineTo' : 'moveTo'](x, BUMP_H * 0.5 * (1 + Math.cos(Math.PI * x / BUMP_HALFW)));
+  }
+  const bump = add(scene, new THREE.ExtrudeGeometry(bumpShape, { depth: 2.4, bevelEnabled: false })
+    .rotateY(Math.PI / 2).translate(-0.6, 0, 0), M.bump);
+  bump.receiveShadow = true;
+
+  // --- chassis: tube frame with the coilover tower (moves with z) ---
+  const chassis = new THREE.Group();
+  scene.add(chassis);
+  {
+    const ZB = 0.34, RAIL = 0.016, BRACE = 0.012;
+    const A = P1, B = P2, Cc = { x: -0.02, y: 0.18 }, D = { x: -0.02, y: 0.50 };
+    const f = (p, z) => v3(p.x, p.y, z);
+    for (const p of [A, B, Cc, D]) tube(chassis, f(p, -ZB), f(p, ZB), RAIL, M.frame, true);
+    for (const z of [-ZB, ZB]) {
+      tube(chassis, f(A, z), f(B, z), RAIL, M.frame);
+      tube(chassis, f(B, z), f(D, z), RAIL, M.frame);
+      tube(chassis, f(D, z), f(Cc, z), RAIL, M.frame);
+      tube(chassis, f(Cc, z), f(A, z), RAIL, M.frame);
+      tube(chassis, f(A, z), f(D, z), BRACE, M.frame);
+    }
+    for (const s of [-1, 1]) {
+      tube(chassis, f(B, s * 0.27), f(TOP, s * 0.07), BRACE, M.frame, true);
+      tube(chassis, f(D, s * 0.27), f(TOP, s * 0.07), BRACE, M.frame);
+    }
+    tube(chassis, f(TOP, -0.07), f(TOP, 0.07), BRACE, M.frame);
+    // steering rack, behind the axle line
+    tube(chassis, v3(-0.02, 0.285, -0.11), v3(0.20, 0.285, -0.11), 0.019, M.dark, true);
+    tube(chassis, f(Cc, -0.11), v3(-0.02, 0.285, -0.11), BRACE, M.frame);
+  }
+  const RACK_END = v3(0.20, 0.285, -0.11);
+
+  // --- wishbones: A-arms pivoting on the frame rails ---
+  function wishbone(pivot, len, r, withMount) {
+    const g = new THREE.Group();
+    g.position.set(pivot.x, pivot.y, 0);
+    chassis.add(g);
+    for (const s of [-1, 1]) {
+      tube(g, v3(0, 0, s * ARM_Z), v3(len, 0, 0), r, M.arm);
+      drum(g, 0.026, 0.06, 'z', M.dark, v3(0, 0, s * ARM_Z));         // rubber bush
+    }
+    add(g, BALL, M.arm, v3(len, 0, 0)).scale.setScalar(0.024);       // ball joint housing
+    if (withMount) {
+      const zb = ARM_Z * (1 - MNT.x / len);
+      tube(g, v3(MNT.x, 0, -zb), v3(MNT.x, 0, zb), r, M.arm);
+      for (const s of [-1, 1]) add(g, new THREE.BoxGeometry(0.034, 0.06, 0.006), M.arm, v3(MNT.x, 0.02, s * 0.026));
+    }
+    return g;
+  }
+  const lowerArm = wishbone(P1, L1, 0.014, true);
+  const upperArm = wishbone(P2, L2, 0.011, false);
+
+  // --- carrier: upright, hub, caliper and the spinning wheel (origin at the lower ball joint) ---
+  const carrier = new THREE.Group();
+  chassis.add(carrier);
+  const spin = new THREE.Group();
+  spin.position.set(WREL.x, WREL.y, 0);
+  carrier.add(spin);
+  const TIE_OUT = v3(0.03, 0.09, -0.11);            // tie-rod end on the steering arm
+  {
+    const s = new THREE.Shape();
+    [[-0.022, -0.02], [0.026, -0.02], [0.06, 0.07], [0.07, 0.135], [0.06, 0.2], [0.0, 0.31], [-0.05, 0.31], [-0.05, 0.275],
+      [0.012, 0.2], [0.02, 0.135], [0.012, 0.07]]
+      .forEach((p, i) => s[i ? 'lineTo' : 'moveTo'](p[0], p[1]));
+    add(carrier, new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelSize: 0.007, bevelThickness: 0.007, bevelSegments: 3 })
+      .translate(0, 0, -0.025), M.cast);
+    drum(carrier, 0.048, 0.08, 'x', M.cast, v3(0.095, WREL.y, 0));                       // hub bearing
+    add(carrier, new THREE.BoxGeometry(0.03, 0.026, 0.1), M.cast, v3(0.03, 0.09, -0.065)); // steering arm
+    add(carrier, BALL, M.dark, TIE_OUT).scale.setScalar(0.016);
+    add(carrier, new RoundedBoxGeometry(0.075, 0.13, 0.062, 4, 0.014), M.dark, v3(0.1, WREL.y, 0.122)); // caliper
+
+    // brake disc with cross-drilled holes
+    drum(spin, 0.15, 0.022, 'x', M.disc, v3(-0.02, 0, 0));
+    drum(spin, 0.078, 0.05, 'x', M.disc, v3(0, 0, 0));
+    for (let i = 0; i < 24; i++) {
+      const a = i * Math.PI / 12, r = i % 2 ? 0.128 : 0.104;
+      drum(spin, 0.0055, 0.024, 'x', M.dark, v3(-0.02, r * Math.cos(a), r * Math.sin(a)));
+    }
+
+    // rim: barrel with flanges, ten spokes and a centre cap on the outboard face
+    lathe(spin, [[0.216, -0.094], [0.204, -0.088], [0.2, -0.06], [0.188, -0.03], [0.188, 0.03], [0.2, 0.06], [0.204, 0.088], [0.216, 0.094]], M.alloy);
+    for (let i = 0; i < 10; i++) {
+      const sp = add(spin, new THREE.BoxGeometry(0.018, 0.15, 0.02), M.alloy);
+      const a = Math.floor(i / 2) * 2 * Math.PI / 5 + (i % 2 ? 0.16 : -0.16);
+      sp.position.set(0.06, 0.12 * Math.cos(a), 0.12 * Math.sin(a));
+      sp.rotation.x = a;
+    }
+    drum(spin, 0.06, 0.03, 'x', M.alloy, v3(0.055, 0, 0));
+
+    // tyre: carcass of revolution plus a textured tread band
+    const half = new THREE.SplineCurve([[0.203, -0.086], [0.214, -0.101], [0.25, -0.112], [0.292, -0.107], [0.313, -0.094], [0.319, -0.078]]
+      .map(p => new THREE.Vector2(p[0], p[1]))).getPoints(18).map(p => [p.x, p.y]);
+    lathe(spin, half.concat(half.map(p => [p[0], -p[1]]).reverse()), M.rubber, 96);
+    const tread = canvasTexture(128, (g, n) => {
+      g.fillStyle = '#fff'; g.fillRect(0, 0, n, n);
+      g.strokeStyle = '#000';
+      g.lineWidth = 7;                                   // three circumferential grooves
+      for (const y of [0.27, 0.5, 0.73]) { g.beginPath(); g.moveTo(0, y * n); g.lineTo(n, y * n); g.stroke(); }
+      g.lineWidth = 9;                                   // angled shoulder and centre sipes
+      for (const [y0, y1, dx] of [[0, 0.24, 0.3], [0.3, 0.47, -0.2], [0.53, 0.7, 0.2], [0.76, 1, -0.3]]) {
+        g.beginPath(); g.moveTo(n * 0.5, y0 * n); g.lineTo(n * (0.5 + dx), y1 * n); g.stroke();
+      }
+    });
+    tread.repeat.set(44, 1);
+    const band = add(spin, new THREE.CylinderGeometry(TYRE_R, TYRE_R, 0.158, 96, 1, true).rotateZ(Math.PI / 2),
+      std(0xffffff, 0, 0.85, { map: tread, bumpMap: tread, bumpScale: 2, color: window.T.hex('ink') }));
+    band.material.color.multiplyScalar(1.6);             // tread blocks a shade lighter than the grooves
+  }
+  const tieRod = tube(chassis, RACK_END, v3(L0.x + TIE_OUT.x, L0.y + TIE_OUT.y, TIE_OUT.z), 0.008, M.chrome);
+
+  // --- coilover: origin at the top mount, local -y towards the lower mount ---
+  const coil = new THREE.Group();
+  coil.position.set(TOP.x, TOP.y, 0);
+  chassis.add(coil);
+  const ROD_LEN = 0.33, BODY_LEN = 0.26, SEAT_TOP = 0.04, SEAT_BOT = 0.16;   // seats measured from each end
+  const SPR_R = 0.043, WIRE_R = 0.0065, TURNS = 7;
+  drum(coil, 0.02, 0.05, 'z', M.dark);                                         // top eye
+  tube(coil, v3(0, 0, 0), v3(0, -ROD_LEN, 0), 0.008, M.chrome);                // piston rod
+  drum(coil, 0.056, 0.008, 'y', M.dark, v3(0, -SEAT_TOP + 0.004, 0));          // upper spring seat
+  drum(coil, 0.03, 0.03, 'y', M.dark, v3(0, -SEAT_TOP - 0.015, 0));            // bump stop
+  const damper = new THREE.Group();                                            // body, rides on the lower mount
+  coil.add(damper);
+  drum(damper, 0.018, 0.04, 'z', M.dark);                                      // lower eye
+  tube(damper, v3(0, 0.012, 0), v3(0, BODY_LEN, 0), 0.025, M.chrome);          // damper body
+  drum(damper, 0.028, 0.012, 'y', M.dark, v3(0, BODY_LEN, 0));                 // seal cap
+  drum(damper, 0.056, 0.008, 'y', M.dark, v3(0, SEAT_BOT - 0.004, 0));         // lower spring seat (adjuster collar)
+  drum(damper, 0.04, 0.012, 'y', M.dark, v3(0, SEAT_BOT - 0.016, 0));          // lock ring
+
+  // Coil spring as a tube swept along a helix. The end coils are closed
+  // (pitch of one wire diameter) and the active coils share the remaining
+  // length, so compression changes the pitch and leaves the wire round.
+  const SEG = TURNS * 30, RAD = 10;
+  const sPos = new Float32Array((SEG + 1) * (RAD + 1) * 3), sNor = new Float32Array(sPos.length);
+  const springGeo = new THREE.BufferGeometry();
+  springGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  springGeo.setAttribute('normal', new THREE.BufferAttribute(sNor, 3));
+  {
+    const idx = [];
+    for (let i = 0; i < SEG; i++) for (let j = 0; j < RAD; j++) {
+      const a = i * (RAD + 1) + j, b = a + RAD + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    springGeo.setIndex(idx);
+  }
+  const spring = add(coil, springGeo, M.spring, v3(0, -SEAT_TOP, 0));
+  spring.frustumCulled = false;
+  function setSpring(len) {
+    const closed = 2 * WIRE_R, pitch = (len - 2 * WIRE_R - 2 * closed) / (TURNS - 2);
+    const T = v3(), N = v3(), B = v3();
+    let k = 0;
+    for (let i = 0; i <= SEG; i++) {
+      const tau = i / SEG * TURNS, a = tau * 2 * Math.PI;
+      const active = CFG.clamp(tau - 1, 0, TURNS - 2), end = tau - active;       // turns spent in each zone
+      const y = WIRE_R + end * closed + active * pitch;
+      const dy = (tau > 1 && tau < TURNS - 1 ? pitch : closed) / (2 * Math.PI);
+      N.set(Math.cos(a), 0, Math.sin(a));
+      T.set(-SPR_R * Math.sin(a), -dy, SPR_R * Math.cos(a)).normalize();
+      B.crossVectors(T, N);
+      for (let j = 0; j <= RAD; j++, k += 3) {
+        const p = j / RAD * 2 * Math.PI, c = Math.cos(p), s = Math.sin(p);
+        const nx = c * N.x + s * B.x, ny = s * B.y, nz = c * N.z + s * B.z;
+        sNor[k] = nx; sNor[k + 1] = ny; sNor[k + 2] = nz;
+        sPos[k] = SPR_R * N.x + WIRE_R * nx; sPos[k + 1] = -y + WIRE_R * ny; sPos[k + 2] = SPR_R * N.z + WIRE_R * nz;
+      }
+    }
+    springGeo.attributes.position.needsUpdate = true;
+    springGeo.attributes.normal.needsUpdate = true;
+  }
+
+  function applyColors() {
+    M.bump.color.set(CFG.colors().accent);
+  }
+  applyColors();
+
+  // Pose the model for road input u and chassis displacement z (both in bump heights).
+  const DOWN = v3(0, -1, 0), tmp = v3(), tmp2 = v3();
+  function poseModel(u, z, s) {
+    chassis.position.y = z * BUMP_H;
+    const k = solve(TYRE_R + (u - z) * BUMP_H);
+    lowerArm.rotation.z = k.th;
+    upperArm.rotation.z = Math.atan2(k.U.y - P2.y, k.U.x - P2.x);
+    carrier.position.set(k.L.x, k.L.y, 0);
+    carrier.rotation.z = k.phi;
+    spin.rotation.x = s / TYRE_R;
+
+    // coilover between the tower and the mount on the lower arm
+    const c = Math.cos(k.th), sn = Math.sin(k.th);
+    tmp.set(P1.x + c * MNT.x - sn * MNT.y - TOP.x, P1.y + sn * MNT.x + c * MNT.y - TOP.y, 0);
+    const len = tmp.length();
+    coil.quaternion.setFromUnitVectors(DOWN, tmp.divideScalar(len));
+    damper.position.y = -len;
+    setSpring(len - SEAT_TOP - SEAT_BOT);
+
+    // tie rod from the rack to the steering arm
+    tmp2.copy(TIE_OUT).applyAxisAngle(v3(0, 0, 1), k.phi).add(carrier.position);
+    setTube(tieRod, RACK_END, tmp2);
+
+    bump.position.z = BUMP_POS_WORLD - s;
+    road.position.z = -(s % ROAD_TILE);
+    return k;
+  }
+
+  // --- labels: fixed positions at the pane edges, leaders to the moving parts ---
+  function drawLabels(u, zTrue, k, C) {
+    const { ctx, w, h } = CFG.setupCanvas(labels);
+    const at = (p, local) => {
+      (local ? chassis.localToWorld(p) : p).project(camera);
+      return [(p.x + 1) / 2 * w, (1 - p.y) / 2 * h];
+    };
+    const leader = (x, y, [ax, ay]) => {
+      ctx.strokeStyle = CFG.ink(0.45); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ax, ay); ctx.stroke();
+      ctx.fillStyle = C.fg;
+      ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, Math.PI * 2); ctx.fill();
+    };
+    const fmt = x => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}`;
+    const zShow = Math.abs(zTrue) < 0.005 ? 0 : zTrue;
+
+    // chassis, top left
+    leader(20, 56, at(v3(-0.02, 0.50, 0.34), true));
+    CFG.label(ctx, 'chassis (sprung mass)', 14, 12, C.fg);
+    CFG.label(ctx, `$z$ = ${fmt(zShow)}`, 14, 32, C.time);
+
+    // coilover, top right; drops below the chassis label on a narrow pane
+    const y2 = w < 350 ? 62 : 12;
+    leader(w - 70, y2 + 20, at(coil.localToWorld(v3(0, -0.14, 0.05))));
+    CFG.label(ctx, 'spring and damper', w - 14, y2, C.fg, { align: 'right' });
+
+    // road input, bottom right
+    leader(w - 70, h - 36, at(v3(W0.x, u * BUMP_H, 0.16)));
+    CFG.label(ctx, `road $u$ = ${fmt(u)}`, w - 14, h - 32, C.accent, { align: 'right', halo: true });
+  }
+
+  let sizeKey = '';
+  function fit() {
+    const w = host.clientWidth, h = host.clientHeight;
+    if (!w || !h || sizeKey === w + 'x' + h) return;
+    sizeKey = w + 'x' + h;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = 2 * Math.atan(Math.tan(H_FOV / 2) / camera.aspect) * 180 / Math.PI;
+    camera.updateProjectionMatrix();
+    camera.lookAt(CAM_TARGET);
+  }
+
   function draw(tAnim) {
     lastTAnim = tAnim;
-    const tLocal = Math.max(0, tAnim - tReset);
+    const tNow = Math.max(0, tAnim - tReset) % LOOP;
+    const C = CFG.colors();
+    const u = roadU(tNow), zTrue = chassisZ(tNow);
+
+    fit();
+    // drawn travel is limited to the plot range
+    const k = poseModel(u, CFG.clamp(zTrue, -Y_RANGE, Y_RANGE), travelled(tNow));
+    renderer.render(scene, camera);
+    drawLabels(u, zTrue, k, C);
 
     const { ctx, w, h } = CFG.setupCanvas(canvas);
-    const C = CFG.colors();
     CFG.clear(ctx, w, h);
-
-    // Suspension on the left, plot on the right.
-    const splitX = Math.round(w * 0.48);
-    const gap = 10;
-    drawSuspension(ctx, 0, 0, splitX - gap, h, tLocal, C);
-    drawPlot(ctx, splitX + gap, 0, w - splitX - gap, h, tLocal, C);
+    drawPlot(ctx, 0, 0, w, h, tNow, C);
   }
 
   // Road input u(t) and chassis response z(t) against time since the start
@@ -165,356 +573,7 @@
     ctx.beginPath(); ctx.arc(xOf(tNow), yNow, 5, 0, Math.PI * 2); ctx.fill();
   }
 
-  // ---------------------------------------------------------------
-  // Zoomed suspension assembly.
-  // Layout (in pixel space):
-  //   top band: chassis rail (fixed)
-  //   middle: coil spring + shock absorber (telescopic damper)
-  //   bottom: A-arm (control arm) pivoted on inner chassis mount, outboard end holds wheel
-  //   road: scrolls right-to-left; bump moves with it
-  // ---------------------------------------------------------------
-  function drawSuspension(ctx, sx, sy, sw, sh, tAnim, C) {
-    ctx.save();
-    ctx.beginPath(); ctx.rect(sx, sy, sw, sh); ctx.clip();
-
-    const tNow = tAnim % LOOP;
-    const uNorm = roadU(tNow);
-    const zTrue = chassisZ(tNow);
-    const zNorm = CFG.clamp(zTrue, -Y_RANGE, Y_RANGE);   // drawn travel is limited to the plot range
-
-    // reference geometry
-    const roadY0  = sy + sh * 0.82;
-    const wheelR  = sh * 0.16;
-    const liftPx  = Math.min(sh * 0.09, 26);
-
-    const chassisY0 = sy + sh * 0.14;
-    const chassisY  = chassisY0 - zNorm * liftPx;
-
-    const wheelCX = sx + sw * 0.60;
-    const hubY0 = roadY0 - wheelR;
-    const hubY  = hubY0 - uNorm * liftPx;
-
-    // chassis-relative anchor points for strut top and lower arm pivot
-    const strutTopX = wheelCX - sw * 0.04;         // near-vertical strut, slightly inboard of hub
-    const strutTopY = chassisY + sh * 0.03;        // just below the chassis rail, at strut tower
-    const pivotCX = sx + sw * 0.16;                // inboard lower-arm bushing on subframe
-    const pivotCY = chassisY + sh * 0.22;          // below chassis
-
-    // ---------- background: chassis rail (moves with chassis) ----------
-    drawChassisRail(ctx, sx, sy, sw, sh, chassisY, C);
-    // strut tower (short vertical pillar from chassis down a bit), drawn between chassis and strut top
-    drawStrutTower(ctx, strutTopX, chassisY + Math.max(8, sh * 0.025), strutTopY, C);
-    // lower-arm pivot bracket hanging off the subframe
-    drawPivotBracket(ctx, pivotCX, chassisY + Math.max(8, sh * 0.025), pivotCY, C);
-
-    // ---------- road surface ----------
-    drawRoad(ctx, sx, sy, sw, sh, roadY0, tNow, C, wheelCX, liftPx);
-
-    // ---------- lower control arm (A-arm) ----------
-    // Ball joint sits at the bottom of the steering knuckle, a bit below the hub.
-    const ballJointX = wheelCX - wheelR * 0.15;
-    const ballJointY = hubY + wheelR * 0.75;
-    drawAArm(ctx, pivotCX, pivotCY, ballJointX, ballJointY, C);
-
-    // ---------- MacPherson strut (coilover from chassis down to knuckle top) ----------
-    // Strut bottom attaches to the steering knuckle near the top of the wheel.
-    const strutBotX = wheelCX - wheelR * 0.08;
-    const strutBotY = hubY - wheelR * 0.75;
-    drawStrut(ctx, strutTopX, strutTopY, strutBotX, strutBotY, C);
-
-    // ---------- steering knuckle + wheel ----------
-    drawKnuckle(ctx, wheelCX, hubY, wheelR, ballJointX, ballJointY, strutBotX, strutBotY, C);
-    drawWheel(ctx, wheelCX, hubY, wheelR, tAnim, C);
-
-    // ---------- overlays: readouts and arrows ----------
-    // Anchor the chassis-height readout near the right edge of the suspension
-    // panel so it lines up with the plot's pen on the right half of the canvas.
-    const readoutX = Math.min(wheelCX + wheelR + 28, sx + sw - 18);
-    const readout = drawReadout(ctx, readoutX, chassisY, chassisY0, zTrue, C);
-
-    // caption
-    CFG.label(ctx, '← road motion', sx + sw - 12, roadY0 + 16, C.muted, { align: 'right' });
-    // The label rides above the rail so the rail never covers it.
-    CFG.label(ctx, 'chassis (sprung mass)', sx + 14,
-      Math.max(sy + 2, chassisY - Math.max(10, sh * 0.05) / 2 - 19), C.muted);
-
-    ctx.restore();
-    return readout;
-  }
-
-  // The assembly is drawn as a flat line drawing: light grey fills from the
-  // theme tokens with ink outlines.
-  function outline(ctx, C) { ctx.strokeStyle = C.fg; ctx.lineWidth = 1; }
-
-  function drawStrutTower(ctx, cx, topY, botY, C) {
-    const w = 14;
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.fillRect(cx - w / 2, topY, w, Math.max(4, botY - topY));
-    ctx.strokeRect(cx - w / 2, topY, w, Math.max(4, botY - topY));
-  }
-
-  function drawPivotBracket(ctx, cx, topY, botY, C) {
-    const w = 10;
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.fillRect(cx - w / 2, topY, w, Math.max(4, botY - topY + 4));
-    ctx.strokeRect(cx - w / 2, topY, w, Math.max(4, botY - topY + 4));
-  }
-
-  function drawChassisRail(ctx, sx, sy, sw, sh, chassisY, C) {
-    const thick = Math.max(10, sh * 0.05);
-    // car body above the rail
-    ctx.fillStyle = C.panel;
-    ctx.fillRect(sx + 8, sy + 4, sw - 16, Math.max(2, chassisY - thick / 2 - sy - 4));
-    // main rail
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.fillRect(sx + 8, chassisY - thick / 2, sw - 16, thick);
-    ctx.strokeRect(sx + 8, chassisY - thick / 2, sw - 16, thick);
-    // bolt heads
-    ctx.fillStyle = C.fg;
-    for (let i = 0; i < 8; i++) {
-      const bx = sx + 28 + i * ((sw - 56) / 7);
-      ctx.beginPath(); ctx.arc(bx, chassisY, 2, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  function drawRoad(ctx, sx, sy, sw, sh, roadY0, tNow, C, wheelCX, bumpHpx) {
-    // ground fill
-    ctx.fillStyle = C.panel;
-    ctx.fillRect(sx, roadY0, sw, sy + sh - roadY0);
-
-    // Scrolling bump: the wheel is fixed at wheelCX in world; the bump moves left.
-    // The bump centre sits at (BUMP_POS_WORLD - travelled(tNow)) * pxPerUnit
-    // from the wheel's screen x.
-    const pxPerUnit = sw * 0.12; // world-unit -> pixels
-    const bumpDist = BUMP_POS_WORLD - travelled(tNow);
-    const bumpPx = wheelCX + bumpDist * pxPerUnit;
-    const bumpWpx = BUMP_HALFW * 2 * pxPerUnit;
-
-    // road surface: flat segments either side of the bump
-    ctx.strokeStyle = C.fg; ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(sx, roadY0);
-    ctx.lineTo(bumpPx - bumpWpx / 2, roadY0);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(bumpPx + bumpWpx / 2, roadY0);
-    ctx.lineTo(sx + sw, roadY0);
-    ctx.stroke();
-
-    // bump hump
-    if (bumpPx - bumpWpx / 2 < sx + sw && bumpPx + bumpWpx / 2 > sx) {
-      const N = 24;
-      ctx.beginPath();
-      for (let i = 0; i <= N; i++) {
-        const u = i / N;
-        const x = bumpPx - bumpWpx / 2 + u * bumpWpx;
-        const y = roadY0 - bumpHpx * 0.5 * (1 + Math.cos(Math.PI * (u * 2 - 1)));
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.fillStyle = CFG.alpha(C.accent, 0.25);
-      ctx.fill();
-      ctx.strokeStyle = C.accent; ctx.lineWidth = 1.6;
-      ctx.stroke();
-    }
-
-    // texture: scrolling hash marks just under the road line
-    ctx.strokeStyle = CFG.ink(0.3);
-    ctx.lineWidth = 1;
-    const scrollPx = (travelled(tNow) * pxPerUnit) % 30;
-    for (let x = sx - scrollPx; x < sx + sw; x += 30) {
-      ctx.beginPath();
-      ctx.moveTo(x, roadY0 + 6);
-      ctx.lineTo(x + 14, roadY0 + 6);
-      ctx.stroke();
-    }
-  }
-
-  function drawAArm(ctx, px, py, bx, by, C) {
-    // A-arm: a triangular plate pivoting at (px,py), with ball joint at (bx,by).
-    // The outboard vertex is at the ball joint and the two inner vertices are
-    // stacked vertically at the pivot (a pair of bushings).
-    const inboardDY = 10;
-    const a1 = { x: px, y: py - inboardDY };
-    const a2 = { x: px, y: py + inboardDY };
-    const a3 = { x: bx, y: by };
-
-    // pivot bracket on chassis: two vertical tabs
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.fillRect(px - 8, py - inboardDY - 6, 5, inboardDY * 2 + 12);
-    ctx.fillRect(px + 3, py - inboardDY - 6, 5, inboardDY * 2 + 12);
-    ctx.strokeRect(px - 8, py - inboardDY - 6, 5, inboardDY * 2 + 12);
-    ctx.strokeRect(px + 3, py - inboardDY - 6, 5, inboardDY * 2 + 12);
-
-    // main plate
-    ctx.fillStyle = C.line;
-    ctx.beginPath();
-    ctx.moveTo(a1.x, a1.y);
-    ctx.lineTo(a3.x, a3.y);
-    ctx.lineTo(a2.x, a2.y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // central rib
-    ctx.strokeStyle = CFG.ink(0.35);
-    ctx.beginPath();
-    ctx.moveTo(px + 2, py);
-    ctx.lineTo(bx - 4, by);
-    ctx.stroke();
-
-    // inner bushings
-    drawBushing(ctx, a1.x, a1.y, 5, C);
-    drawBushing(ctx, a2.x, a2.y, 5, C);
-  }
-
-  function drawBushing(ctx, cx, cy, r, C) {
-    ctx.fillStyle = C.fg;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = C.bg;
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2); ctx.fill();
-  }
-
-  function drawStrut(ctx, x1, y1, x2, y2, C) {
-    // Coil spring wraps around a telescopic damper (piston + cylinder).
-    const dx = x2 - x1, dy = y2 - y1;
-    const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len, uy = dy / len;
-    const nx = -uy, ny = ux; // perpendicular (width direction)
-
-    // --- damper cylinder (bottom half) ---
-    const cylWidth = 7;
-    const cylLen = len * 0.5;
-    const cylTopX = x1 + ux * (len - cylLen);
-    const cylTopY = y1 + uy * (len - cylLen);
-
-    // piston rod from top mount down into cylinder
-    ctx.strokeStyle = C.grey;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(cylTopX, cylTopY);
-    ctx.stroke();
-
-    // cylinder body
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.beginPath();
-    ctx.moveTo(cylTopX + nx * cylWidth, cylTopY + ny * cylWidth);
-    ctx.lineTo(cylTopX - nx * cylWidth, cylTopY - ny * cylWidth);
-    ctx.lineTo(x2 - nx * cylWidth, y2 - ny * cylWidth);
-    ctx.lineTo(x2 + nx * cylWidth, y2 + ny * cylWidth);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-
-    // --- coil spring around the damper ---
-    const springR = 14;
-    const coils = 9;
-    ctx.strokeStyle = C.fg;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i <= coils * 8; i++) {
-      const u = i / (coils * 8);
-      const acrossAngle = u * coils * 2 * Math.PI;
-      const baseX = x1 + ux * u * len;
-      const baseY = y1 + uy * u * len;
-      const side = Math.cos(acrossAngle) * springR;
-      const depth = Math.sin(acrossAngle) * 2;
-      const ptX = baseX + nx * side + ux * depth;
-      const ptY = baseY + ny * side + uy * depth;
-      if (i === 0) ctx.moveTo(ptX, ptY); else ctx.lineTo(ptX, ptY);
-    }
-    ctx.stroke();
-
-    // top mount and bottom perch
-    ctx.fillStyle = C.grey;
-    outline(ctx, C);
-    for (const [mx, my] of [[x1, y1], [x2, y2]]) {
-      ctx.beginPath();
-      ctx.ellipse(mx, my, springR + 4, 5, Math.atan2(dy, dx) - Math.PI / 2, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-    }
-  }
-
-  function drawKnuckle(ctx, cx, hubY, r, ballX, ballY, strutX, strutY, C) {
-    // Steering knuckle: vertical piece from ball joint up past hub.
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.beginPath();
-    ctx.moveTo(cx - 7, hubY - r * 0.25);
-    ctx.lineTo(cx + 7, hubY - r * 0.25);
-    ctx.lineTo(cx + 5, ballY + 2);
-    ctx.lineTo(cx - 5, ballY + 2);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-
-    // ball joint
-    drawBushing(ctx, ballX, ballY, 6, C);
-  }
-
-  function drawWheel(ctx, cx, cy, r, tAnim, C) {
-    // tyre
-    ctx.fillStyle = C.bg;
-    ctx.strokeStyle = C.fg; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // tread detail
-    ctx.strokeStyle = CFG.ink(0.5);
-    ctx.lineWidth = 1;
-    const spinAngle = tAnim * -8; // rotates as if rolling (wheel fixed in scene, road moves)
-    const treads = 18;
-    for (let i = 0; i < treads; i++) {
-      const a = spinAngle + (i * 2 * Math.PI / treads);
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4));
-      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-      ctx.stroke();
-    }
-
-    // rim
-    ctx.fillStyle = C.line;
-    outline(ctx, C);
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = C.bg;
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.48, 0, Math.PI * 2); ctx.fill();
-    // spokes (5)
-    ctx.strokeStyle = C.grey;
-    ctx.lineWidth = 3;
-    for (let k = 0; k < 5; k++) {
-      const a = spinAngle + k * 2 * Math.PI / 5;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r * 0.15, cy + Math.sin(a) * r * 0.15);
-      ctx.lineTo(cx + Math.cos(a) * r * 0.48, cy + Math.sin(a) * r * 0.48);
-      ctx.stroke();
-    }
-    // hub cap
-    ctx.fillStyle = C.fg;
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.15, 0, Math.PI * 2); ctx.fill();
-  }
-
-  function drawReadout(ctx, xRef, chassisY, chassisY0, zNorm, C) {
-    // vertical dashed reference from nominal chassis height to current chassis height
-    ctx.strokeStyle = CFG.alpha(C.time, 0.6);
-    ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(xRef, chassisY0);
-    ctx.lineTo(xRef, chassisY);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.strokeStyle = CFG.alpha(C.time, 0.35);
-    ctx.beginPath();
-    ctx.moveTo(xRef - 6, chassisY0); ctx.lineTo(xRef + 6, chassisY0); ctx.stroke();
-
-    ctx.fillStyle = C.time;
-    ctx.beginPath(); ctx.arc(xRef, chassisY, 4, 0, Math.PI * 2); ctx.fill();
-    const zShow = Math.abs(zNorm) < 0.005 ? 0 : zNorm;
-    CFG.label(ctx, `$z$ = ${zShow >= 0 ? '+' : '−'}${Math.abs(zShow).toFixed(2)}`, xRef - 10, chassisY + 24, C.time, { align: 'right' });
-    return { readoutX: xRef, readoutY: chassisY };
-  }
-
   CFG.registerLoop(canvas, draw);
-  window.addEventListener('theme-change', () => draw(0));
-  window.addEventListener('resize', () => draw(0));
-})();
+  window.addEventListener('theme-change', () => { applyColors(); draw(lastTAnim); });
+  window.addEventListener('resize', () => draw(lastTAnim));
+}
